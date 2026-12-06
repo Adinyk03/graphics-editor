@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Graphics Editor</title>
+<style>
+body{margin:0;background:#111;color:#bbb;font:13px/1.5 system-ui,Arial,sans-serif;padding:10px;display:flex;flex-direction:column;align-items:center}
+canvas{width:min(100%,800px);aspect-ratio:4/3;image-rendering:pixelated;background:#000;border:2px solid #444;outline:none;touch-action:none}
+#kb{display:flex;flex-wrap:wrap;gap:4px;margin:8px 0;justify-content:center}
+#kb button{background:#222;color:#ddd;border:1px solid #555;padding:6px 10px;font:inherit;border-radius:3px}
+p{max-width:800px;margin:4px 0}
+#pi{display:none}
+@media print{body>*:not(#pi){display:none}#pi{display:block;width:100%;filter:invert(1);image-rendering:pixelated}}
+</style></head><body>
+<canvas id="c" width="640" height="350" tabindex="0"></canvas>
+<div id="kb"></div>
+<p>Same controls as the Turbo C++ original: <b>←/→</b> in menus, <b>Enter</b> selects/confirms, <b>Esc</b> goes back; <b>arrows</b> move the cursor 1 px, <b>Tab</b> +10 px, <b>Home/End</b> jump to the left/right edge, <b>Ctrl+Home/End</b> to the corners. Mouse: click menu items, click to place points, drag for freehand. Saved files live in this browser.</p>
+<img id="pi" alt="">
+<script>
+const W=640,H=350,XM=639,YM=349,$=i=>document.getElementById(i);
+const cv=$('c'),cx=cv.getContext('2d'),im=cx.createImageData(W,H);
+const V=new Uint8Array(W*H),O=new Uint8Array(W*H);let B=V,pc=1;
+const sc=document.createElement('canvas');sc.width=W;sc.height=H;const sx=sc.getContext('2d',{willReadFrequently:true});
+const MAIN=['file','Edit','draw','Line style','eXit'];
+const SUB=[['Save','Load','New','Print'],['Wipe','Erase','Move','Copy','Paint'],['Line','Box','Circle','Ellips','Arc','Freehand','Text']];
+const TL=[['save','load','new','print'],['wipe','erase','move','copy','paint'],['line','box','circle','ellipse','arc','free','text']];
+const NEED={line:2,box:2,circle:2,ellipse:2,arc:3,erase:2,move:3,copy:3,paint:1,free:1,text:1};
+const NM={line:'LINE: Esc to exit Ctrl+End to Pgdn',box:'BOX:Esc to exit',circle:'CIRCLE: Esc to exit',ellipse:'ELLIPSE :Esc to exit',arc:'ARC:Esc to exit',free:'FREEHAND:Esc to exit',text:'TEXT:Esc to exit',erase:'ERASE: Esc to exit',move:'MOVE:Esc to exit',copy:'COPY:Esc to exit',paint:'PAINT: Esc to exit'};
+const HT={line:['select the starting point','Use arrowkeys to draw, enter to confirm'],box:['select the first corner','Use arrow keys to select other corner,enter to confirm'],circle:['Select the centre of the Circle','use LT_ARW and RT_ARW keys to draw to circle, enter to confirm'],ellipse:['Select the center of ellipse','Press arrow keys to draw ellipse,Enter to confirm'],arc:['Select the center of arc','Select the starting point of arc, enter to confirm','Use arrow keys to draw arc, Enter to confirm'],free:['Select starting point','Use arrow keys to draw ,Enter to end'],text:['Select position to place the  text ,Enter to confirm'],erase:['Select the first corner','Use arrow keys to draw rectangle ,Enter to confirm'],move:['Select the first corner','Use arrow keys to draw rectangle, Enter to confirm','Use arrow keys to move to final position ,enter to confirm'],copy:['Select the first corner','Use arrow keys to draw rectangle, Enter to confirm','Use arrow keys to move to final position ,enter to confirm'],paint:['Place cursor within the boundary to be painted,enter to confirm']};
+const FAM=['monospace','"Times New Roman",serif','sans-serif','cursive','fantasy'];
+const LP=[0xFFFF,0xCCCC,0xFC78,0xF8F8]; // BGI SOLID, DOTTED, CENTER, DASHED
+const PAT=[[0,0,0,0,0,0,0,0],[255,255,255,255,255,255,255,255],[255,255,0,0,255,255,0,0],[1,2,4,8,16,32,64,128],[224,193,131,7,14,28,56,112],[240,120,60,30,15,135,195,225],[128,64,32,16,8,4,2,1],[255,136,136,136,255,136,136,136],[129,66,36,24,24,36,66,129],[204,51,204,51,204,51,204,51],[128,0,8,0,128,0,8,0],[136,0,34,0,136,0,34,0]];
+const FAITHFUL_ARC=true; // true = angle maths exactly as printed in the book (a*sin(b/r)); false = geometrically correct
+let mode='splash',M={g:-1,i:0,items:MAIN},m1='',m2='',cur={x:50,y:50},tool='',tg=2,P=[],sv=null,showXY=false,lsel=0,lsi=0,fillI=1,pa=null,fI=0,sI=0,dI=0,tstr='',tp={x:0,y:0},askFn=null,inp=null,names=[],li=0,drag=false,obj=null;
+
+// ---------- pixel primitives (draw into B, clipped to the work area) ----------
+const px=(x,y)=>{if(x>0&&x<XM&&y>32&&y<299)B[y*W+x]=pc};
+function line(a,b,c,d,p=65535){let dx=Math.abs(c-a),dy=-Math.abs(d-b),s=a<c?1:-1,t=b<d?1:-1,e=dx+dy,n=0;
+  for(;;){if((p>>(15-(n++&15)))&1)px(a,b);if(a==c&&b==d)break;const e2=2*e;if(e2>=dy){e+=dy;a+=s}if(e2<=dx){e+=dx;b+=t}}}
+const rect=(a,b,c,d,p)=>{line(a,b,c,b,p);line(c,b,c,d,p);line(c,d,a,d,p);line(a,d,a,b,p)};
+function ell(x,y,rx,ry,a0=0,a1=360){const n=Math.max(8,Math.ceil((rx+ry)*3));let qa,qb;
+  for(let i=0;i<=n;i++){const t=(a0+(a1-a0)*i/n)*Math.PI/180,X=Math.round(x+rx*Math.cos(t)),Y=Math.round(y-ry*Math.sin(t));if(i)line(qa,qb,X,Y);else px(X,Y);qa=X;qb=Y}}
+const circ=(x,y,r)=>ell(x,y,r,Math.round(r*.775)); // EGA aspect 7750/10000, as BGI
+function arc(x,y,s,e,r){s=(s%360+360)%360;e=(e%360+360)%360;if(s==e)return;if(e<s)e+=360;ell(x,y,r,Math.round(r*.775),s,e)}
+function arcF(a,b,E){const xc=a.x,yc=a.y;let A=Math.abs(b.x-xc),Bb=2*Math.abs(b.y-yc),r=Math.hypot(A,Bb),s,e;
+  const ang=(q,w)=>FAITHFUL_ARC?Math.trunc((w?q*Math.sin(w/Math.hypot(q,w)):0)*180/3.14):Math.trunc(Math.atan2(w,q)*180/Math.PI);
+  s=ang(A,Bb);if(b.x<=xc&&b.y<=yc)s=180-s;else if(b.x<xc&&b.y>yc)s=180+s;else if(b.x>xc&&b.y>yc)s=360-s;
+  let x=Math.max(xc-r,Math.min(xc+r,E.x)),y=Math.max(yc-r,Math.min(yc+r,E.y));
+  e=ang(Math.abs(x-xc),2*Math.abs(y-yc));if(x<=xc&&y<=yc)e=180-e;else if(x<=xc&&y>yc)e=180+e;else if(x>xc&&y>yc)e=360-e;
+  arc(xc,yc,s,e,Math.trunc(r))}
+function fill(x,y,i){if(V[y*W+x])return;const q=[y*W+x],seen=new Uint8Array(W*H),f=[];
+  while(q.length){const k=q.pop(),X=k%W,Y=(k/W)|0;if(X<1||X>638||Y<33||Y>298||seen[k]||V[k])continue;seen[k]=1;if((PAT[i][Y&7]>>(7-(X&7)))&1)f.push(k);q.push(k+1,k-1,k+W,k-W)}
+  f.forEach(k=>V[k]=1)}
+const rc=(a,b)=>({x:Math.min(a.x,b.x),y:Math.min(a.y,b.y),w:Math.abs(a.x-b.x)+1,h:Math.abs(a.y-b.y)+1});
+function clr(b,r){for(let y=r.y;y<r.y+r.h;y++)for(let x=r.x;x<r.x+r.w;x++)if(x>0&&x<XM&&y>32&&y<299)b[y*W+x]=0}
+function grab(r){const d=[];for(let y=0;y<r.h;y++)for(let x=0;x<r.w;x++)d.push(V[(r.y+y)*W+r.x+x]||0);return{r,d}}
+function stamp(b,o,x0,y0,xor){for(let y=0;y<o.r.h;y++)for(let x=0;x<o.r.w;x++){const X=x0+x,Y=y0+y;if(X>0&&X<XM&&Y>32&&Y<299){const v=o.d[y*o.r.w+x];if(xor)b[Y*W+X]^=v;else b[Y*W+X]|=v}}}
+// ---------- text: canvas glyphs thresholded to 1-bit pixels (no anti-aliasing) ----------
+function tt(b,s,x,y,font,adv,vert,ui,c=1){
+  sx.clearRect(0,0,W,H);sx.font=font;sx.textBaseline='top';sx.fillStyle='#fff';
+  if(vert){sx.save();sx.translate(x,y);sx.rotate(-Math.PI/2);sx.fillText(s,0,0);sx.restore()}
+  else if(adv)[...s].forEach((ch,i)=>sx.fillText(ch,x+i*adv,y));else sx.fillText(s,x,y);
+  const rx=ui?x:0,ry=ui?Math.max(0,y):0,rw=ui?Math.max(1,Math.min(W-x,s.length*8+2)):W,rh=ui?14:H-ry;
+  const d=sx.getImageData(rx,ry,rw,rh).data;
+  for(let i=0;i<rw*rh;i++)if(d[i*4+3]>100){const X=rx+i%rw,Y=ry+((i/rw)|0);if(ui?(X<W&&Y<H):(X>0&&X<XM&&Y>32&&Y<299))b[Y*W+X]=c}}
+const T=(s,x,y,c=1)=>tt(O,s,x,y-2,'12px monospace',8,0,1,c);
+function R(x,y,w,h,c=0){for(let j=y;j<y+h;j++)for(let i=x;i<x+w;i++)if(i>=0&&i<W&&j>=0&&j<H)O[j*W+i]=c}
+function fr(x,y,w,h){R(x,y,w,1,1);R(x,y+h-1,w,1,1);R(x,y,1,h,1);R(x+w-1,y,1,h,1)}
+function dtext(b){const s=8*Math.max(1,sI),mono=fI==0;tt(b,tstr,tp.x,tp.y,mono?(s*1.5)+'px monospace':s+'px '+FAM[fI],mono&&!dI?s:0,dI,0)}
+// ---------- files (browser storage plays the role of file.gra / *.dra) ----------
+const pack=()=>{let s='';for(let i=0;i<V.length;i+=8){let b=0;for(let j=0;j<8;j++)b=b<<1|V[i+j];s+=String.fromCharCode(b)}return btoa(s)};
+const unpack=s=>{const t=atob(s);for(let i=0;i<t.length;i++){const b=t.charCodeAt(i);for(let j=0;j<8;j++)V[i*8+j]=b>>(7-j)&1}};
+const getNames=()=>{try{return JSON.parse(localStorage.getItem('ge:names')||'[]')}catch(e){return[]}};
+// ---------- program flow (mirrors mainscreen/edit/draw/file of the original) ----------
+function showMenu(g){M={g,i:0,items:g<0?MAIN:SUB[g]};mode='menu';m1=m2='';tool='';P=[];render()}
+function setMsg(){m2=NM[tool];const h=HT[tool];m1=h[Math.min(P.length,h.length-1)]}
+function startTool(t){tool=t;P=[];mode='tool';sv=V.slice();setMsg();render()}
+function txtIn(){mode='input';m1='Enter the text:';inp={val:'',max:50,eg:2,done:v=>{tstr=v;startTool('text')}};render()}
+const QS=['want to change the font?(y/n):','Want to change the size of text?(y/n):','Want to change the direction(y/n):'];
+const QX=['Press any key to examine the fonts, Enter to confirm','Press any key to examine the sizes,Enter to confirm','press any key to observe the directions,Enter to confirm'];
+function stage(k){if(k>2)return txtIn();mode='ask';m1=QS[k];
+  askFn=c=>{if(c=='Escape'){V.set(sv);return showMenu(2)}
+    if(c=='y'||c=='Y'){m1=QX[k];askFn=c2=>{if(c2=='Enter')return stage(k+1);if(c2=='Escape'){V.set(sv);return showMenu(2)}
+      if(k==0)fI=(fI+1)%5;else if(k==1)sI=(sI+1)%10;else dI^=1;V.set(sv);dtext(V);render()};render()}
+    else stage(k+1)};render()}
+function paintAsk(){mode='ask';m1='Want to change the fill pattern(Y/N) ?';
+  askFn=c=>{if(c=='Escape'){V.set(sv);return showMenu(1)}
+    if(c=='y'||c=='Y'){m1='Press any key to examine the fill style, Enter to confirm';
+      askFn=c2=>{if(c2=='Enter')return showMenu(1);if(c2=='Escape'){V.set(sv);return showMenu(1)}fillI=(fillI+1)%12;V.set(sv);fill(pa.x,pa.y,fillI);render()};render()}
+    else showMenu(1)};render()}
+function printScreen(){render();$('pi').src=cv.toDataURL();setTimeout(()=>{try{print()}catch(e){}},80)}
+function run(g,i){const t=TL[g][i];tg=g;
+  if(t=='save'){mode='input';m1='';inp={pop:1,val:'',max:20,eg:-1,done:v=>{if(!v)return showMenu(-1);
+      R(0,0,0,0);clr(V,{x:302,y:39,w:78,h:12});B=V;pc=1;tt(V,v,299,40,'12px monospace',8,0,0);
+      try{localStorage.setItem('ge:'+v,pack());const n=getNames();if(!n.includes(v))n.push(v);localStorage.setItem('ge:names',JSON.stringify(n))}catch(e){}
+      showMenu(-1)}};render()}
+  else if(t=='load'){names=getNames();li=0;mode='ld';render()}
+  else if(t=='new'){V.fill(0);showXY=false;showMenu(-1)}
+  else if(t=='print'){mode='ask';m1='Esc to exit';m2='Set up the printer and press any key ';askFn=c=>{if(c!='Escape')printScreen();showMenu(0)};render()}
+  else if(t=='wipe'){mode='ask';m2='WIPE:Esc to exit';m1=' Are you sure(y/n)?';askFn=c=>{if(c=='y'||c=='Y')clr(V,{x:4,y:36,w:630,h:259});showMenu(1)};render()}
+  else if(t=='text'){fI=sI=dI=0;m2=NM.text;txtIn()}
+  else startTool(t)}
+function enterTool(){const t=tool,p={x:cur.x,y:cur.y};
+  if(t=='free'){if(P.length)P=[];else{sv=V.slice();P=[p];B=V;pc=1;px(p.x,p.y)}return setMsg()}
+  if(t=='text'){tp=p;sv=V.slice();dtext(V);return stage(0)}
+  P.push(p);
+  if((t=='move'||t=='copy')&&P.length==2){const r=rc(P[0],P[1]);obj=grab(r);cur={x:r.x,y:r.y}}
+  if(P.length<NEED[t])return setMsg();
+  B=V;pc=1;const[a,b]=P,dx=Math.abs(b.x-a.x),dy=Math.abs(b.y-a.y);
+  if(t=='line')line(a.x,a.y,b.x,b.y,LP[lsel]);else if(t=='box')rect(a.x,a.y,b.x,b.y,LP[lsel]);
+  else if(t=='circle')circ(a.x,a.y,dx);else if(t=='ellipse')ell(a.x,a.y,dx,dy);else if(t=='arc')arcF(a,b,P[2]);
+  else if(t=='erase')return clr(V,rc(a,b)),showMenu(1);
+  else if(t=='move'||t=='copy'){if(t=='move')clr(V,obj.r);stamp(V,obj,cur.x,cur.y,t=='move');return showMenu(1)}
+  else if(t=='paint'){sv=V.slice();pa=a;fillI=1;fill(a.x,a.y,1);return paintAsk()}
+  P=[];setMsg();sv=V.slice();render()}
+function preview(){const t=tool,k=P.length,c=cur;B=O;pc=1;const a=P[0];
+  if(t=='line'&&k==1)line(a.x,a.y,c.x,c.y,LP[lsel]);else if(t=='box'&&k==1)rect(a.x,a.y,c.x,c.y,LP[lsel]);
+  else if(t=='circle'&&k==1)circ(a.x,a.y,Math.abs(c.x-a.x));else if(t=='ellipse'&&k==1)ell(a.x,a.y,Math.abs(c.x-a.x),Math.abs(c.y-a.y));
+  else if(t=='arc'&&k==2)arcF(a,P[1],c);
+  else if((t=='erase'||t=='move'||t=='copy')&&k==1)rect(a.x,a.y,c.x,c.y,65535);
+  else if((t=='move'||t=='copy')&&k==2){if(t=='move')clr(O,obj.r);stamp(O,obj,c.x,c.y,true)}
+  B=V}
+const xh=()=>tool=='free'?!P.length:tool=='arc'?P.length<2:tool=='text'?true:P.length<1;
+function clampC(){cur.x=Math.max(4,Math.min(XM-5,cur.x));cur.y=Math.max(36,Math.min(YM-54,cur.y));
+  if((tool=='move'||tool=='copy')&&P.length==2){const w=Math.abs(P[0].x-P[1].x),h=Math.abs(P[0].y-P[1].y);cur.x=Math.min(cur.x,XM-w);cur.y=Math.min(cur.y,YM-50-h)}}
+function go(k,ctrl){
+  if(mode=='splash'||mode=='exit')return showMenu(-1);
+  if(mode=='ask')return askFn(k);
+  if(mode=='input'){if(k=='Enter'){const f=inp.done,v=inp.val;inp=null;return f(v)}
+    if(k=='Escape'){const g=inp.eg;inp=null;return showMenu(g)}
+    if(k=='Backspace')inp.val=inp.val.slice(0,-1);else if(k.length==1&&inp.val.length<inp.max)inp.val+=k;return render()}
+  if(mode=='ls'){if(k=='ArrowDown')lsi=(lsi+1)%4;else if(k=='ArrowUp')lsi=(lsi+3)%4;else if(k=='Enter'){lsel=lsi;return showMenu(-1)}else if(k=='Escape')return showMenu(-1);return render()}
+  if(mode=='ld'){const n=Math.min(names.length,10);if(k=='ArrowDown'&&n)li=(li+1)%n;else if(k=='ArrowUp'&&n)li=(li+n-1)%n;
+    else if(k=='Escape')return showMenu(-1);
+    else if(k=='Enter'&&n){try{V.fill(0);unpack(localStorage.getItem('ge:'+names[li]))}catch(e){}return showMenu(-1)}return render()}
+  if(mode=='menu'){const n=M.items.length;
+    if(k=='ArrowRight')M.i=(M.i+1)%n;else if(k=='ArrowLeft')M.i=(M.i+n-1)%n;
+    else if(k=='Escape')return showMenu(-1);
+    else if(k=='Enter'){if(M.g>=0)return run(M.g,M.i);
+      if(M.i<3){const j=M.i;return showMenu(j)}
+      if(M.i==3){mode='ls';lsi=0;m2='LINESTYLE:Esc to exit';m1='Use arrow keys to select linestyle, Enter to confirm.'}else mode='exit'}
+    return render()}
+  if(mode=='tool'){const o={...cur};
+    if(k=='Enter')return enterTool();
+    if(k=='Escape'){if(tool=='free'&&P.length)V.set(sv);return showMenu(tg)}
+    if(k=='ArrowLeft')cur.x--;else if(k=='ArrowRight')cur.x++;else if(k=='ArrowUp')cur.y--;else if(k=='ArrowDown')cur.y++;
+    else if(k=='Tab')cur.x+=10;else if(k=='Home'){cur.x=4;if(ctrl)cur.y=36}else if(k=='End'){cur.x=XM-5;if(ctrl)cur.y=YM-54}
+    clampC();showXY=true;if(tool=='free'&&P.length){B=V;pc=1;px(cur.x,cur.y)}render()}}
+const KEYS=['ArrowLeft','ArrowRight','ArrowUp','ArrowDown','Tab','Backspace',' ','Enter','Escape','Home','End'];
+window.addEventListener('keydown',e=>{const k=e.key;if(['Shift','Control','Alt','Meta','CapsLock'].includes(k))return;
+  if((e.ctrlKey||e.metaKey||e.altKey)&&!(e.ctrlKey&&(k=='Home'||k=='End')))return;
+  if(KEYS.includes(k))e.preventDefault();go(k,e.ctrlKey)});
+// on-screen keys (touch) + mouse
+[['←','ArrowLeft'],['→','ArrowRight'],['↑','ArrowUp'],['↓','ArrowDown'],['Tab','Tab'],['Home','Home'],['End','End'],['Enter','Enter'],['Esc','Escape'],['Y','y'],['N','n']].forEach(([l,k])=>{const b=document.createElement('button');b.textContent=l;b.onclick=()=>go(k,false);$('kb').appendChild(b)});
+const pos=e=>{const r=cv.getBoundingClientRect();return{x:Math.round((e.clientX-r.left)*W/r.width),y:Math.round((e.clientY-r.top)*H/r.height)}};
+cv.addEventListener('pointerdown',e=>{cv.focus();const p=pos(e);
+  if(mode=='splash'||mode=='exit')return showMenu(-1);
+  if(mode=='menu'&&p.y<32){const n=M.items.length,sp=Math.floor(629/n);M.i=Math.max(0,Math.min(n-1,Math.floor((p.x-10)/sp)));return go('Enter')}
+  if(mode=='tool'&&p.y>=32){cur=p;clampC();if(tool=='free'){if(!P.length){go('Enter');drag=true;cv.setPointerCapture(e.pointerId)}}else go('Enter')}});
+cv.addEventListener('pointermove',e=>{if(mode!='tool')return;const o={...cur};cur=pos(e);clampC();if(drag){B=V;pc=1;line(o.x,o.y,cur.x,cur.y)}showXY=true;render()});
+cv.addEventListener('pointerup',()=>{if(drag){drag=false;go('Enter')}});
+// ---------- screen ----------
+function render(){
+  O.set(V);if(mode=='tool')preview();
+  if(mode=='splash'||mode=='exit'){O.fill(0);tt(O,'GRAPHICS EDITOR',130,110,'bold 34px monospace',0,0,1);
+    T(mode=='exit'?'Graphics editor closed.':'Web version of the Turbo C++ / BGI project',mode=='exit'?240:190,185);T('Press any key to '+(mode=='exit'?'restart':'start'),mode=='exit'?240:240,225);paint();return}
+  fr(0,0,640,31);fr(0,32,640,268);fr(0,301,640,49);
+  const n=M.items.length,sp=Math.floor(629/n);
+  M.items.forEach((s,i)=>{const x=10+i*sp;if(i==M.i){R(x,10,s.length*8,8,1);T(s,x,10,0)}else T(s,x,10)});
+  T(m1,10,309);T(m2,10,339);
+  if(showXY){T('X:',XM-110,309);T(''+(cur.x-4),XM-90,309);T('Y:',XM-60,309);T(''+(cur.y-36),XM-40,309)}
+  if(inp){if(inp.pop){R(213,100,213,49);fr(213,100,213,49);T('SAVE FILE AS: ',223,102);T(inp.val,228,115)}else T(inp.val,175,309)}
+  if(mode=='ls'){R(380,40,101,81);fr(380,40,101,81);B=O;for(let i=0;i<4;i++){const y=50+i*17;pc=1;if(i==lsi){R(389,y-5,73,8,1);pc=0}line(390,y,460,y,LP[i])}pc=1;B=V}
+  if(mode=='ld'){R(213,100,213,149);fr(213,100,213,149);T('LOAD FILE : ',223,102);
+    names.slice(0,10).forEach((s,i)=>{const y=115+i*18;if(i==li){R(223,y,s.length*8,8,1);T(s,223,y,0)}else T(s,223,y)})}
+  if(mode=='tool'&&xh()){const c=cur;for(let d=-3;d<=3;d++){const a=c.y*W+c.x+d,b=(c.y+d)*W+c.x;O[a]=1;O[b]=1}}
+  paint()}
+function paint(){const d=im.data;for(let i=0,j=0;i<O.length;i++,j+=4){d[j]=d[j+1]=d[j+2]=O[i]?255:0;d[j+3]=255}cx.putImageData(im,0,0)}
+render();
+</script></body></html>

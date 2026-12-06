@@ -1,0 +1,7 @@
+DESCRIPTION (paste into the "About" box on GitHub):
+Browser port of a Turbo C++ / BGI graphics editor. Draw shapes, freehand and text, with fill patterns, move/copy/erase and save/load. Single HTML file, no dependencies.
+
+WEBSITE (About box): https://YOUR-USERNAME.github.io/graphics-editor/
+
+TOPICS (add in the About box gear icon):
+graphics-editor, turbo-cpp, bgi, retro, canvas, javascript, html5, dos, paint, github-pages
