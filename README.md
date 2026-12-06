@@ -57,6 +57,7 @@ original-source/    the original Turbo C++ program, transcribed from the project
 - **Saving:** drawings are saved in the browser's local storage instead of `.dra` files, so they are private to each visitor and device.
 - **Arc:** the angle calculation is kept exactly as printed in the book (`a*sin(b/radius)`), so arcs can look unusual. Set `FAITHFUL_ARC=false` at the top of the script in `index.html` for geometrically correct arcs.
 - **Splash screens:** the original loads `proj1.dra` and `proj2.dra`; the web version shows a simple title screen.
+- **Move is forward-only:** once the area is selected, Move can only push it to the right (`→` or `Tab`), as in the original project. Set `FORWARD_ONLY_MOVE=false` in `index.html` to allow all directions.
 - **Extras:** mouse and touch support were added so the page is usable on the web.
 
 ## Credits
