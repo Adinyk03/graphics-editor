@@ -25,7 +25,7 @@ const SUB=[['Save','Load','New','Print'],['Wipe','Erase','Move','Copy','Paint'],
 const TL=[['save','load','new','print'],['wipe','erase','move','copy','paint'],['line','box','circle','ellipse','arc','free','text']];
 const NEED={line:2,box:2,circle:2,ellipse:2,arc:3,erase:2,move:3,copy:3,paint:1,free:1,text:1};
 const NM={line:'LINE: Esc to exit Ctrl+End to Pgdn',box:'BOX:Esc to exit',circle:'CIRCLE: Esc to exit',ellipse:'ELLIPSE :Esc to exit',arc:'ARC:Esc to exit',free:'FREEHAND:Esc to exit',text:'TEXT:Esc to exit',erase:'ERASE: Esc to exit',move:'MOVE:Esc to exit',copy:'COPY:Esc to exit',paint:'PAINT: Esc to exit'};
-const HT={line:['select the starting point','Use arrowkeys to draw, enter to confirm'],box:['select the first corner','Use arrow keys to select other corner,enter to confirm'],circle:['Select the centre of the Circle','use LT_ARW and RT_ARW keys to draw to circle, enter to confirm'],ellipse:['Select the center of ellipse','Press arrow keys to draw ellipse,Enter to confirm'],arc:['Select the center of arc','Select the starting point of arc, enter to confirm','Use arrow keys to draw arc, Enter to confirm'],free:['Select starting point','Use arrow keys to draw ,Enter to end'],text:['Select position to place the  text ,Enter to confirm'],erase:['Select the first corner','Use arrow keys to draw rectangle ,Enter to confirm'],move:['Select the first corner','Use arrow keys to draw rectangle, Enter to confirm','Use right arrow key to move forward ,enter to confirm'],copy:['Select the first corner','Use arrow keys to draw rectangle, Enter to confirm','Use arrow keys to move to final position ,enter to confirm'],paint:['Place cursor within the boundary to be painted,enter to confirm']};
+const HT={line:['select the starting point','Use arrowkeys to draw, enter to confirm'],box:['select the first corner','Use arrow keys to select other corner,enter to confirm'],circle:['Select the centre of the Circle','use LT_ARW and RT_ARW keys to draw to circle, enter to confirm'],ellipse:['Select the center of ellipse','Press arrow keys to draw ellipse,Enter to confirm'],arc:['Select the center of arc','Select the starting point of arc, enter to confirm','Use arrow keys to draw arc, Enter to confirm'],free:['Select starting point','Use arrow keys to draw ,Enter to end'],text:['Select position to place the  text ,Enter to confirm'],erase:['Select the first corner','Use arrow keys to draw rectangle ,Enter to confirm'],move:['Select the first corner','Use arrow keys to draw rectangle, Enter to confirm','Use right arrow key to move pixel by pixel, enter to confirm'],copy:['Select the first corner','Use arrow keys to draw rectangle, Enter to confirm','Use arrow keys to move to final position ,enter to confirm'],paint:['Place cursor within the boundary to be painted,enter to confirm']};
 const FAM=['monospace','"Times New Roman",serif','sans-serif','cursive','fantasy'];
 const LP=[0xFFFF,0xCCCC,0xFC78,0xF8F8]; // BGI SOLID, DOTTED, CENTER, DASHED
 const PAT=[[0,0,0,0,0,0,0,0],[255,255,255,255,255,255,255,255],[255,255,0,0,255,255,0,0],[1,2,4,8,16,32,64,128],[224,193,131,7,14,28,56,112],[240,120,60,30,15,135,195,225],[128,64,32,16,8,4,2,1],[255,136,136,136,255,136,136,136],[129,66,36,24,24,36,66,129],[204,51,204,51,204,51,204,51],[128,0,8,0,128,0,8,0],[136,0,34,0,136,0,34,0]];
@@ -143,7 +143,7 @@ function go(k,ctrl){
   if(mode=='tool'){const o={...cur};
     if(k=='Enter')return enterTool();
     if(k=='Escape'){if(tool=='free'&&P.length)V.set(sv);return showMenu(tg)}
-    if(FORWARD_ONLY_MOVE&&tool=='move'&&P.length==2&&k!='ArrowRight'&&k!='Tab')return;
+    if(FORWARD_ONLY_MOVE&&tool=='move'&&P.length==2&&k!='ArrowRight')return;
     if(k=='ArrowLeft')cur.x--;else if(k=='ArrowRight')cur.x++;else if(k=='ArrowUp')cur.y--;else if(k=='ArrowDown')cur.y++;
     else if(k=='Tab')cur.x+=10;else if(k=='Home'){cur.x=4;if(ctrl)cur.y=36}else if(k=='End'){cur.x=XM-5;if(ctrl)cur.y=YM-54}
     clampC();showXY=true;if(tool=='free'&&P.length){B=V;pc=1;px(cur.x,cur.y)}render()}}
@@ -154,11 +154,11 @@ window.addEventListener('keydown',e=>{const k=e.key;if(['Shift','Control','Alt',
 // on-screen keys (touch) + mouse
 [['←','ArrowLeft'],['→','ArrowRight'],['↑','ArrowUp'],['↓','ArrowDown'],['Tab','Tab'],['Home','Home'],['End','End'],['Enter','Enter'],['Esc','Escape'],['Y','y'],['N','n']].forEach(([l,k])=>{const b=document.createElement('button');b.textContent=l;b.onclick=()=>go(k,false);$('kb').appendChild(b)});
 const pos=e=>{const r=cv.getBoundingClientRect();return{x:Math.round((e.clientX-r.left)*W/r.width),y:Math.round((e.clientY-r.top)*H/r.height)}};
-cv.addEventListener('pointerdown',e=>{cv.focus();const p=pos(e);
+cv.addEventListener('pointerdown',e=>{cv.focus();const p=pos(e);if(FORWARD_ONLY_MOVE&&tool=='move'&&P.length==2)return;
   if(mode=='splash'||mode=='exit')return showMenu(-1);
   if(mode=='menu'&&p.y<32){const n=M.items.length,sp=Math.floor(629/n);M.i=Math.max(0,Math.min(n-1,Math.floor((p.x-10)/sp)));return go('Enter')}
   if(mode=='tool'&&p.y>=32){cur=p;clampC();if(tool=='free'){if(!P.length){go('Enter');drag=true;cv.setPointerCapture(e.pointerId)}}else go('Enter')}});
-cv.addEventListener('pointermove',e=>{if(mode!='tool')return;const o={...cur};cur=pos(e);clampC();if(drag){B=V;pc=1;line(o.x,o.y,cur.x,cur.y)}showXY=true;render()});
+cv.addEventListener('pointermove',e=>{if(mode!='tool'||FORWARD_ONLY_MOVE&&tool=='move'&&P.length==2)return;const o={...cur};cur=pos(e);clampC();if(drag){B=V;pc=1;line(o.x,o.y,cur.x,cur.y)}showXY=true;render()});
 cv.addEventListener('pointerup',()=>{if(drag){drag=false;go('Enter')}});
 // ---------- screen ----------
 function render(){
@@ -179,3 +179,4 @@ function render(){
 function paint(){const d=im.data;for(let i=0,j=0;i<O.length;i++,j+=4){d[j]=d[j+1]=d[j+2]=O[i]?255:0;d[j+3]=255}cx.putImageData(im,0,0)}
 render();
 </script></body></html>
+
